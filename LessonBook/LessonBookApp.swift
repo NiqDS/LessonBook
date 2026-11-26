@@ -1,14 +1,10 @@
 import SwiftUI
 
-extension Color {
-    static let forest = Color(uiColor: UIColor { traits in
-        traits.userInterfaceStyle == .dark ? UIColor(red: 0.46, green: 0.85, blue: 0.60, alpha: 1) : UIColor(red: 0.02, green: 0.29, blue: 0.15, alpha: 1)
-    })
-}
-
 @main
 struct LessonBookApp: App {
     @UIApplicationDelegateAdaptor(NotificationDelegate.self) private var delegate
+    @AppStorage("appearance") private var appearance = Appearance.light
+    @AppStorage("palette") private var palette = Palette.forest
     @StateObject private var store = Store()
     @Environment(\.scenePhase) private var phase
     var body: some Scene {
@@ -18,7 +14,9 @@ struct LessonBookApp: App {
             TimelineView(.explicit([now] + endings)) { context in
                 Home(now: context.date).environmentObject(store).environmentObject(delegate)
             }
-            .tint(.forest)
+            .environment(\.palette, palette)
+            .tint(palette.tint)
+            .preferredColorScheme(appearance.scheme)
             .onChange(of: phase, initial: true) { _, new in
                 if new == .active { store.refreshNotifications() }
             }

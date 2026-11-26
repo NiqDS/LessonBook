@@ -5,7 +5,6 @@ struct ReminderView: View {
     let contact: Contact
     @EnvironmentObject var store: Store
     @Environment(\.dismiss) var dismiss
-    @Environment(\.openURL) var openURL
     @State private var sms = false
     @State private var error: String?
     @State private var copied = false
@@ -27,7 +26,9 @@ struct ReminderView: View {
                                 if MFMessageComposeViewController.canSendText() { sms = true }
                                 else { error = "Messages is unavailable on this device. You can copy the reminder below." }
                             } else if let url = contact.chatURL(message: message) {
-                                openURL(url) { ok in if !ok { error = "Couldn’t open \(contact.channel.rawValue). You can copy the reminder below." } }
+                                UIApplication.shared.open(url, options: [.universalLinksOnly: true]) { opened in
+                                    if !opened { error = "Couldn’t open \(contact.channel.rawValue). You can copy the reminder below." }
+                                }
                             }
                         }
                         Button(copied ? "Copied" : "Copy reminder") { UIPasteboard.general.string = message; copied = true }
@@ -70,10 +71,10 @@ struct ChannelIcon: View {
     let channel: Channel
     var body: some View {
         if channel == .messages {
-            Image(systemName: "message.fill").resizable().scaledToFit().foregroundStyle(Color.forest)
+            Image(systemName: "message.fill").resizable().scaledToFit().foregroundStyle(.tint)
         } else {
             Image(channel == .whatsapp ? "whatsapp" : "telegram")
-                .resizable().scaledToFit().foregroundStyle(channel == .whatsapp ? Color.forest : Color.blue)
+                .resizable().scaledToFit().foregroundStyle(channel == .whatsapp ? Color.green : Color.blue)
         }
     }
 }
@@ -82,24 +83,32 @@ struct ContactReminderButton<Content: View>: View {
     let contact: Contact
     @ViewBuilder var content: () -> Content
     @EnvironmentObject var store: Store
-    @Environment(\.openURL) var openURL
+    @State private var activeContact: Contact?
     @State private var preview = false
     @State private var sms: String?
     @State private var showSMS = false
     var body: some View {
-        Button(action: open) { content() }
+        Button(action: { open(contact) }) { content() }
             .accessibilityLabel("Prepare \(contact.channel.rawValue) reminder for \(contact.name)")
-            .contextMenu { Button("Preview reminder", systemImage: "doc.text.magnifyingglass") { preview = true } }
-            .sheet(isPresented: $preview) { ReminderView(contact: contact) }
+            .contextMenu {
+                Button("Preview reminder", systemImage: "doc.text.magnifyingglass") { activeContact = contact; preview = true }
+                ForEach(Channel.allCases.filter { $0 != contact.channel }) { channel in
+                    if let alternate = contact.using(channel) {
+                        Button("Remind via \(channel.rawValue)") { open(alternate) }
+                    }
+                }
+            }
+            .sheet(isPresented: $preview) { ReminderView(contact: activeContact ?? contact) }
             .sheet(isPresented: $showSMS) {
-                MessageComposer(number: contact.destination ?? contact.address, message: sms ?? "") { result in
+                MessageComposer(number: (activeContact ?? contact).destination ?? contact.address, message: sms ?? "") { result in
                     showSMS = false
                     if result == .failed { store.problem = "Messages couldn’t send this reminder. Press and hold the contact icon to preview or copy it." }
                 }
             }
     }
 
-    private func open() {
+    private func open(_ contact: Contact) {
+        activeContact = contact
         guard let text = store.book.message(for: contact, at: Date()) else { return }
         if contact.channel == .messages {
             if MFMessageComposeViewController.canSendText() { sms = text; showSMS = true } else { preview = true }

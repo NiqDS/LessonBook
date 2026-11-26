@@ -32,7 +32,11 @@ struct StatsView: View {
                     summary("Unpaid", entries.filter { !$0.paid })
                 }
                 Section("Unpaid lessons by day") {
-                    WeekStrip(day: $day, count: { date in unpaid.filter { cal.isDate($0.start, inSameDayAs: date) }.count }, countLabel: "unpaid lessons").listRowInsets(EdgeInsets())
+                    if period == .month {
+                        MonthGrid(day: $day, counts: Dictionary(grouping: unpaid) { cal.startOfDay(for: $0.start) }.mapValues(\.count), countLabel: "unpaid lessons").listRowInsets(EdgeInsets())
+                    } else {
+                        WeekStrip(day: $day, count: { date in unpaid.filter { cal.isDate($0.start, inSameDayAs: date) }.count }, countLabel: "unpaid lessons").listRowInsets(EdgeInsets())
+                    }
                 }
                 Section(day.formatted(.dateTime.weekday(.wide).month().day())) {
                     if daily.isEmpty { Text("No unpaid lessons").foregroundStyle(.secondary) }

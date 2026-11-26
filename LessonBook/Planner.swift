@@ -4,6 +4,7 @@ struct WeekStrip: View {
     @Binding var day: Date
     var count: (Date) -> Int
     var countLabel = "lessons"
+    @Environment(\.palette) private var palette
     let calendar = Calendar.planner
     func move(_ weeks: Int) { day = calendar.date(byAdding: .weekOfYear, value: weeks, to: day) ?? day }
     var body: some View {
@@ -15,7 +16,7 @@ struct WeekStrip: View {
                 Text((days.first ?? day)..<(days.last ?? day), format: .interval.day().month(.abbreviated)).font(.title3.bold())
                 Spacer()
                 Button { move(1) } label: { Image(systemName: "chevron.right").frame(width: 40, height: 44) }.accessibilityLabel("Next week")
-            }.foregroundStyle(Color.forest)
+            }.foregroundStyle(palette.tint)
             HStack(spacing: 3) {
                 ForEach(days, id: \.self) { date in
                     let selected = calendar.isDate(day, inSameDayAs: date)
@@ -29,7 +30,7 @@ struct WeekStrip: View {
                                 .background(.primary.opacity(0.08), in: Capsule())
                         }.frame(maxWidth: .infinity).padding(.vertical, 9)
                         .foregroundStyle(selected ? Color.white : .primary)
-                        .background(selected ? Color(red: 0.02, green: 0.29, blue: 0.15) : .clear, in: RoundedRectangle(cornerRadius: 12))
+                        .background(selected ? palette.fill : .clear, in: RoundedRectangle(cornerRadius: 12))
                     }.buttonStyle(.plain)
                     .accessibilityLabel("\(date.formatted(date: .complete, time: .omitted)), \(number) \(countLabel)")
                     .accessibilityAddTraits(selected ? .isSelected : [])
@@ -46,15 +47,27 @@ struct Planner: View {
     @State private var day = Date()
     @State private var selected: UUID?
     @State private var adding = false
+    @AppStorage("calendarMode") private var mode = CalendarMode.week
+    @AppStorage("chatInvitationSeen") private var chatInvitationSeen = false
+    @Environment(\.palette) private var palette
+    @State private var linking = false
     @State private var settings = false
     @State private var jumping = false
     var body: some View {
         let cal = Calendar.planner
+        let counts = Dictionary(grouping: store.book.lessons) { cal.startOfDay(for: $0.start) }.mapValues(\.count)
         let daily = store.book.lessons.filter { cal.isDate($0.start, inSameDayAs: day) }.sorted { $0.start < $1.start }
         let current = daily.first { $0.id == selected } ?? daily.first
         NavigationStack {
             ScrollView {
-                WeekStrip(day: $day) { d in store.book.lessons.filter { cal.isDate($0.start, inSameDayAs: d) }.count }
+                Picker("Calendar view", selection: $mode) {
+                    ForEach(CalendarMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }.pickerStyle(.segmented).padding(.horizontal, 16).padding(.vertical, 8)
+                if mode == .week {
+                    WeekStrip(day: $day) { counts[cal.startOfDay(for: $0), default: 0] }
+                } else {
+                    MonthGrid(day: $day, counts: counts)
+                }
                 Divider()
                 if daily.isEmpty {
                     ContentUnavailableView {
@@ -76,8 +89,8 @@ struct Planner: View {
                                         Spacer()
                                         if lesson.paid { Image(systemName: "checkmark.circle").accessibilityLabel("Paid") }
                                         else if current?.id == lesson.id { Image(systemName: "chevron.down").font(.caption) }
-                                    }.padding(12).foregroundStyle(Color.forest)
-                                    .background(Color.forest.opacity(current?.id == lesson.id ? 0.15 : 0.06), in: RoundedRectangle(cornerRadius: 10))
+                                    }.padding(12).foregroundStyle(palette.tint)
+                                    .background(palette.tint.opacity(current?.id == lesson.id ? 0.15 : 0.06), in: RoundedRectangle(cornerRadius: 10))
                                 }
                             }.buttonStyle(.plain)
                         }
@@ -91,6 +104,18 @@ struct Planner: View {
                         }.frame(maxWidth: .infinity, alignment: .leading).padding(20)
                     }
                 }
+                if !chatInvitationSeen {
+                    Divider()
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Link your chats").font(.headline)
+                        Text("Choose a parent’s or student’s chat in WhatsApp or Telegram for lesson reminders.")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                        HStack {
+                            Button("Link a chat") { linking = true; chatInvitationSeen = true }.buttonStyle(.borderedProminent)
+                            Button("Later") { chatInvitationSeen = true }.buttonStyle(.bordered)
+                        }
+                    }.frame(maxWidth: .infinity, alignment: .leading).padding(16)
+                }
             }.navigationTitle("Calendar").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -98,6 +123,7 @@ struct Planner: View {
                         Button("Today", systemImage: "calendar") { day = now }
                         Button("Go to date", systemImage: "calendar.badge.clock") { jumping = true }
                         Button("All unpaid lessons", systemImage: "tray") { showUnpaid = true }
+                        Button("Linked chats", systemImage: "bubble.left.and.bubble.right") { linking = true; chatInvitationSeen = true }
                         Button("Settings", systemImage: "gearshape") { settings = true }
                     } label: { Image(systemName: "ellipsis.circle") }.accessibilityLabel("Calendar options")
                 }
@@ -105,6 +131,9 @@ struct Planner: View {
             }
             .sheet(isPresented: $adding) {
                 LessonEditor(day: day) { lesson in day = lesson.start; selected = lesson.id }
+            }
+            .sheet(isPresented: $linking) {
+                NavigationStack { LinkedChats().toolbar { Button("Done") { linking = false } } }
             }
             .sheet(isPresented: $settings) { SettingsView() }
             .sheet(isPresented: $jumping) {

@@ -55,13 +55,21 @@ struct LessonEditor: View {
                     }.onChange(of: savedID) { _, id in
                         contact = store.book.contacts.first { $0.id == id } ?? Contact()
                     }
-                    TextField("Parent or recipient name", text: $contact.name)
-                    Picker("Send via", selection: $contact.channel) {
+                    TextField("Parent or student name", text: $contact.name)
+                    Picker("Send via", selection: Binding(get: { contact.channel }, set: { contact.select($0) })) {
                         ForEach(Channel.allCases) { Text($0.rawValue).tag($0) }
                     }
-                    TextField(contact.channel == .telegram ? "@username" : "Phone with country code (+…)", text: $contact.address)
+                    TextField(contact.channel == .telegram ? "@username, phone or t.me link" : "Phone with country code (+…)", text: $contact.address)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
                         .keyboardType(contact.channel == .telegram ? .asciiCapable : .phonePad)
+                    if contact.channel != .messages {
+                        NavigationLink("Link a chat") {
+                            ChatAddressForm(channel: contact.channel, initial: contact.address) { address, name in
+                                contact.address = address
+                                if contact.name.isEmpty, let name { contact.name = name }
+                            }
+                        }
+                    }
                     if savedID != nil { Text("Changes to this contact apply to their lessons.").font(.footnote).foregroundStyle(.secondary) }
                 }
                 if let error { Text(error).foregroundStyle(.red) }
@@ -98,9 +106,9 @@ struct LessonEditor: View {
         guard !name.isEmpty, !contact.name.isEmpty else { error = "Enter the child and payment contact names."; return }
         guard end > start else { error = "Choose an end time after the start."; return }
         guard let amount = parsedFee, amount > 0 else { error = "Enter a positive fee in \(store.book.currency) using its currency precision."; return }
-        guard let address = contact.destination else { error = contact.channel == .telegram ? "Enter a Telegram username." : "Enter the full number beginning with + and the country code."; return }
-        contact.address = contact.channel == .telegram ? "@" + address : address
-        if let duplicate = store.book.contacts.first(where: { $0.id != contact.id && $0.channel == contact.channel && $0.destination?.lowercased() == address.lowercased() }) {
+        guard let address = contact.destination else { error = contact.channel == .telegram ? "Enter a Telegram username, international phone number or direct chat link." : "Enter the full number beginning with + and the country code."; return }
+        contact.address = contact.channel == .telegram && !address.hasPrefix("+") ? "@" + address : address
+        if let duplicate = store.book.contacts.first(where: { $0.id != contact.id && $0.using(contact.channel)?.destination?.lowercased() == address.lowercased() }) {
             error = "This address belongs to \(duplicate.name). Choose their saved contact to group the lessons."
             return
         }
@@ -156,10 +164,15 @@ struct SettingsView: View {
     @Environment(\.dismiss) var dismiss
     @Environment(\.openURL) var openURL
     @Environment(\.scenePhase) var phase
+    @AppStorage("appearance") private var appearance = Appearance.light
     @State private var denied = false
     var body: some View {
         NavigationStack {
             Form {
+                AppearancePreferences()
+                Section("Messaging") {
+                    NavigationLink("Linked chats") { LinkedChats() }
+                }
                 Section("Evening review") {
                     Toggle("Evening notification", isOn: Binding(get: { store.book.notificationsEnabled }, set: { value in store.save { $0.notificationsEnabled = value } }))
                     DatePicker("Time", selection: Binding(get: {
@@ -175,6 +188,7 @@ struct SettingsView: View {
                 } footer: { Text("Choose the currency before saving your first lesson.") }
             }.navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Done") { dismiss() } }
+            .preferredColorScheme(appearance.scheme)
             .task(id: phase) { denied = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus == .denied }
         }
     }
