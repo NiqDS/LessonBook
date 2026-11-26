@@ -128,13 +128,15 @@ private struct ChatAddressFields: View {
     let channel: Channel
     @Binding var address: String
     let pickedName: (String) -> Void
-    @State private var picking = false
     @State private var unavailable = false
     var body: some View {
         Section {
             TextField(channel == .telegram ? "@username, phone or t.me link" : "Phone or wa.me link", text: $address)
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
-            Button("Choose from iPhone Contacts", systemImage: "person.crop.circle") { picking = true }
+            PhonePickerButton { name, number in
+                pickedName(name)
+                address = number
+            }.frame(minHeight: 44)
             Button("Open chat in \(channel.rawValue)", systemImage: "arrow.up.forward.app") {
                 guard let url = Contact(channel: channel, address: address).chatURL() else { return }
                 UIApplication.shared.open(url, options: [.universalLinksOnly: true]) { ok in unavailable = !ok }
@@ -143,38 +145,55 @@ private struct ChatAddressFields: View {
         footer: {
             Text(channel == .telegram ? "Enter a public username, direct t.me link or international phone number. Phone lookup depends on the recipient’s Telegram privacy settings." : "Use the WhatsApp number with its country code, or paste a direct wa.me link.")
         }
-        .sheet(isPresented: $picking) {
-            PhonePicker { result in
-                if let (name, number) = result { pickedName(name); address = number }
-                picking = false
-            }
-        }
         .alert("Couldn’t open \(channel.rawValue)", isPresented: $unavailable) {
             Button("OK") { }
         } message: { Text("Check that \(channel.rawValue) is installed and signed in on this iPhone, then try the chat again.") }
     }
 }
 
-private struct PhonePicker: UIViewControllerRepresentable {
-    let finish: ((String, String)?) -> Void
-    func makeCoordinator() -> Coordinator { Coordinator(finish) }
-    func makeUIViewController(context: Context) -> CNContactPickerViewController {
-        let picker = CNContactPickerViewController()
-        picker.delegate = context.coordinator
-        picker.displayedPropertyKeys = [CNContactPhoneNumbersKey]
-        picker.predicateForEnablingContact = NSPredicate(format: "phoneNumbers.@count > 0")
-        picker.predicateForSelectionOfContact = NSPredicate(value: false)
-        picker.predicateForSelectionOfProperty = NSPredicate(format: "key == %@", CNContactPhoneNumbersKey)
-        return picker
+// ContactsUI owns presentation and dismissal of its remote picker. Present it
+// from the tapped row's controller, including when the editor is already in a sheet.
+private struct PhonePickerButton: UIViewControllerRepresentable {
+    let onPick: (String, String) -> Void
+
+    func makeUIViewController(context: Context) -> Presenter { Presenter() }
+
+    func updateUIViewController(_ controller: Presenter, context: Context) {
+        controller.onPick = onPick
     }
-    func updateUIViewController(_ controller: CNContactPickerViewController, context: Context) {}
-    final class Coordinator: NSObject, CNContactPickerDelegate {
-        let finish: ((String, String)?) -> Void
-        init(_ finish: @escaping ((String, String)?) -> Void) { self.finish = finish }
-        func contactPickerDidCancel(_ picker: CNContactPickerViewController) { finish(nil) }
+
+    final class Presenter: UIViewController, CNContactPickerDelegate {
+        var onPick: ((String, String) -> Void)?
+
+        override func loadView() {
+            let button = UIButton(type: .system)
+            var style = UIButton.Configuration.plain()
+            style.title = "Choose from iPhone Contacts"
+            style.image = UIImage(systemName: "person.crop.circle")
+            style.imagePadding = 8
+            style.contentInsets = .zero
+            button.configuration = style
+            button.contentHorizontalAlignment = .leading
+            button.addTarget(self, action: #selector(openContacts), for: .touchUpInside)
+            view = button
+        }
+
+        @objc private func openContacts() {
+            guard presentedViewController == nil, view.window != nil else { return }
+            let picker = CNContactPickerViewController()
+            picker.delegate = self
+            picker.displayedPropertyKeys = [CNContactPhoneNumbersKey]
+            picker.predicateForEnablingContact = NSPredicate(format: "phoneNumbers.@count > 0")
+            picker.predicateForSelectionOfProperty = NSPredicate(format: "key == %@", CNContactPhoneNumbersKey)
+            present(picker, animated: true)
+        }
+
         func contactPicker(_ picker: CNContactPickerViewController, didSelect property: CNContactProperty) {
-            guard let number = property.value as? CNPhoneNumber else { finish(nil); return }
-            finish((CNContactFormatter.string(from: property.contact, style: .fullName) ?? "", number.stringValue))
+            guard let phone = property.value as? CNPhoneNumber else { return }
+            let contact = property.contact
+            let descriptor = CNContactFormatter.descriptorForRequiredKeys(for: .fullName)
+            let name = contact.areKeysAvailable([descriptor]) ? CNContactFormatter.string(from: contact, style: .fullName) : nil
+            onPick?(name ?? "", phone.stringValue)
         }
     }
 }
