@@ -129,14 +129,30 @@ private struct ChatAddressFields: View {
     @Binding var address: String
     let pickedName: (String) -> Void
     @State private var unavailable = false
+    @State private var pendingContact: PickedContact?
     var body: some View {
         Section {
             TextField(channel == .telegram ? "@username, phone or t.me link" : "Phone or wa.me link", text: $address)
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
-            PhonePickerButton { name, number in
-                pickedName(name)
-                address = number
+            PhonePickerButton { contact in
+                if contact.numbers.count == 1, let number = contact.numbers.first {
+                    use(number, from: contact)
+                } else {
+                    pendingContact = contact
+                }
             }.frame(minHeight: 44)
+            if let contact = pendingContact {
+                Text("Choose a number for \(contact.name)").font(.subheadline)
+                ForEach(contact.numbers) { number in
+                    Button { use(number, from: contact) } label: {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(number.label).font(.caption).foregroundStyle(.secondary)
+                            Text(number.value)
+                        }
+                    }
+                }
+                Button("Cancel number selection") { pendingContact = nil }
+            }
             Button("Open chat in \(channel.rawValue)", systemImage: "arrow.up.forward.app") {
                 guard let url = Contact(channel: channel, address: address).chatURL() else { return }
                 UIApplication.shared.open(url, options: [.universalLinksOnly: true]) { ok in unavailable = !ok }
@@ -149,12 +165,28 @@ private struct ChatAddressFields: View {
             Button("OK") { }
         } message: { Text("Check that \(channel.rawValue) is installed and signed in on this iPhone, then try the chat again.") }
     }
+
+    private func use(_ number: PickedContact.Number, from contact: PickedContact) {
+        pickedName(contact.name)
+        address = number.value
+        pendingContact = nil
+    }
+}
+
+private struct PickedContact {
+    struct Number: Identifiable {
+        let id: String
+        let label: String
+        let value: String
+    }
+    let name: String
+    let numbers: [Number]
 }
 
 // ContactsUI owns presentation and dismissal of its remote picker. Present it
 // from the tapped row's controller, including when the editor is already in a sheet.
 private struct PhonePickerButton: UIViewControllerRepresentable {
-    let onPick: (String, String) -> Void
+    let onPick: (PickedContact) -> Void
 
     func makeUIViewController(context: Context) -> Presenter { Presenter() }
 
@@ -163,7 +195,7 @@ private struct PhonePickerButton: UIViewControllerRepresentable {
     }
 
     final class Presenter: UIViewController, CNContactPickerDelegate {
-        var onPick: ((String, String) -> Void)?
+        var onPick: ((PickedContact) -> Void)?
 
         override func loadView() {
             let button = UIButton(type: .system)
@@ -184,16 +216,21 @@ private struct PhonePickerButton: UIViewControllerRepresentable {
             picker.delegate = self
             picker.displayedPropertyKeys = [CNContactPhoneNumbersKey]
             picker.predicateForEnablingContact = NSPredicate(format: "phoneNumbers.@count > 0")
-            picker.predicateForSelectionOfProperty = NSPredicate(format: "key == %@", CNContactPhoneNumbersKey)
+            picker.predicateForSelectionOfContact = NSPredicate(value: true)
             present(picker, animated: true)
         }
 
-        func contactPicker(_ picker: CNContactPickerViewController, didSelect property: CNContactProperty) {
-            guard let phone = property.value as? CNPhoneNumber else { return }
-            let contact = property.contact
+        func contactPicker(_ picker: CNContactPickerViewController, didSelect contact: CNContact) {
+            guard contact.isKeyAvailable(CNContactPhoneNumbersKey) else { return }
+            let numbers = contact.phoneNumbers.map { phone in
+                PickedContact.Number(id: phone.identifier,
+                                     label: phone.label.map { CNLabeledValue<CNPhoneNumber>.localizedString(forLabel: $0) } ?? "Phone",
+                                     value: phone.value.stringValue)
+            }
+            guard !numbers.isEmpty else { return }
             let descriptor = CNContactFormatter.descriptorForRequiredKeys(for: .fullName)
             let name = contact.areKeysAvailable([descriptor]) ? CNContactFormatter.string(from: contact, style: .fullName) : nil
-            onPick?(name ?? "", phone.stringValue)
+            onPick?(PickedContact(name: name ?? "", numbers: numbers))
         }
     }
 }
